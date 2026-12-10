@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Downtown Attendance</title>
+<style>
+  body{font-family:Arial,Helvetica,sans-serif;text-align:center;margin:0;padding:18px;background:#f6f8fb;color:#1F3864}
+  h1{margin:4px 0;font-size:28px}
+  #clock{font-size:46px;font-weight:bold;margin:4px 0 10px}
+  .row{margin:8px 0;font-size:18px}
+  select,input{font-size:20px;padding:8px 10px;border:2px solid #1F3864;border-radius:8px}
+  input{width:120px;text-align:center;letter-spacing:6px}
+  video{width:440px;max-width:94vw;border-radius:12px;border:4px solid #1F3864;background:#000}
+  button{font-size:22px;font-weight:bold;padding:14px 32px;margin:8px;border:0;border-radius:10px;color:#fff;cursor:pointer}
+  #in{background:#2E7D32} #out{background:#1F3864} button:disabled{background:#aaa;cursor:default}
+  #msg{font-size:20px;min-height:30px;margin-top:8px}
+  #loc{font-size:14px;color:#666}
+</style>
+</head>
+<body>
+<h1>Downtown Attendance</h1>
+<div id="clock"></div>
+<div class="row">
+  <select id="name"><option value="">Loading names…</option></select>
+</div>
+<video id="v" autoplay playsinline muted></video>
+<canvas id="c" style="display:none"></canvas>
+<div id="loc">Getting location…</div>
+<div id="pcid" style="font-size:13px;color:#888"></div>
+<div><button id="in" disabled>Clock IN</button><button id="out" disabled>Clock OUT</button></div>
+<div id="msg">Starting camera…</div>
+
+<script>
+/* ===== Paste your Apps Script web app link (ends in /exec) between the quotes ===== */
+var WEB_APP = 'https://script.google.com/macros/s/AKfycbw0ahHdZeHS3CS5HLPOwWAnr6omXwsAdu1jn2LHKlFSaqvh-S2umu-AdnuTZ6W25ofQ/exec';
+/* ================================================================================== */
+
+var v = document.getElementById('v'), msg = document.getElementById('msg');
+var sel = document.getElementById('name');
+// This computer's permanent ID (saved in this browser)
+var PC = '';
+try { PC = localStorage.getItem('dtPC') || '';
+  if (!PC) { PC = 'PC-' + Math.random().toString(16).slice(2, 6).toUpperCase(); localStorage.setItem('dtPC', PC); }
+} catch (e) { PC = ''; }
+document.getElementById('pcid').textContent = PC ? 'This computer: ' + PC : 'This computer could not be identified';
+var bIn = document.getElementById('in'), bOut = document.getElementById('out');
+var camOK = false, pos = null;
+
+function tick(){ document.getElementById('clock').textContent =
+  new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'}); }
+tick(); setInterval(tick, 1000);
+
+function ready(){ bIn.disabled = bOut.disabled = !(camOK && sel.value); }
+sel.onchange = function(){ try{ localStorage.setItem('dtName', sel.value); }catch(e){} ready(); };
+
+// Names list from the sheet
+fetch(WEB_APP + '?names=1').then(function(r){ return r.json(); }).then(function(d){
+  var saved = ''; try{ saved = localStorage.getItem('dtName') || ''; }catch(e){}
+  sel.innerHTML = '<option value="">– choose your name –</option>' +
+    d.names.map(function(n){ return '<option' + (n === saved ? ' selected' : '') + '>' + n + '</option>'; }).join('');
+  ready();
+}).catch(function(){ sel.innerHTML = '<option value="">Cannot reach the sheet – check the link</option>'; });
+
+// Camera
+navigator.mediaDevices.getUserMedia({video:{width:640,height:480}}).then(function(s){
+  v.srcObject = s; camOK = true; msg.textContent = 'Choose your name, look at the camera, then click.'; ready();
+}).catch(function(e){
+  msg.innerHTML = '<b style="color:#C00000">Camera not available (' + e.name + '). Click the camera icon in the address bar, choose Allow, then reload.</b>';
+});
+
+// Location
+function getLoc(){
+  if (!navigator.geolocation){ document.getElementById('loc').textContent = 'Location not supported'; return; }
+  navigator.geolocation.getCurrentPosition(function(p){
+    pos = p.coords; document.getElementById('loc').textContent = 'Location ready (±' + Math.round(p.coords.accuracy) + ' m)';
+  }, function(){ pos = null; document.getElementById('loc').textContent = 'Location not shared – please allow location'; },
+  {enableHighAccuracy:true, timeout:15000, maximumAge:60000});
+}
+getLoc(); setInterval(getLoc, 120000);
+
+function send(action){
+  bIn.disabled = bOut.disabled = true; msg.textContent = 'Saving…';
+  var c = document.getElementById('c'); c.width = v.videoWidth || 640; c.height = v.videoHeight || 480;
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  var body = JSON.stringify({ name: sel.value, pc: PC, action: action,
+    photo: c.toDataURL('image/jpeg', 0.7).split(',')[1],
+    lat: pos ? pos.latitude : '', lng: pos ? pos.longitude : '' });
+  fetch(WEB_APP, {method:'POST', body: body}).then(function(r){ return r.json(); }).then(function(d){
+    msg.innerHTML = '<b style="color:' + (d.ok ? (action === 'In' ? '#2E7D32' : '#1F3864') : '#C00000') + '">' + d.msg + '</b>';
+    setTimeout(ready, 3000);
+  }).catch(function(e){ msg.innerHTML = '<b style="color:#C00000">Could not save – check the internet and try again.</b>'; ready(); });
+}
+bIn.onclick = function(){ send('In'); };
+bOut.onclick = function(){ send('Out'); };
+</script>
+</body>
+</html>
